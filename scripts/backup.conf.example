@@ -2,17 +2,32 @@
 # Copia este archivo como backup.conf (en la misma carpeta) y pon tus valores.
 # backup.conf NO se sube a git: está en .gitignore.
 
-# Remoto crypt de rclone donde va el backup (nombre del remoto + ":")
-RCLONE_REMOTO="aws-crypt:"
+# Repositorio restic en S3: s3:<endpoint de la región>/<bucket>/<carpeta>
+RESTIC_REPO="s3:s3.eu-south-2.amazonaws.com/mi-bucket/restic"
 
-# Perfil de AWS CLI que usa el script (el usuario con mínimo privilegio)
+# Archivo con la contraseña del repositorio (chmod 600 y copia en tu gestor de contraseñas)
+RESTIC_PASSWORD_FILE="/root/.config/restic/password"
+
+# Clase de almacenamiento para los datos (STANDARD, STANDARD_IA, GLACIER_IR...)
+S3_STORAGE_CLASS="GLACIER_IR"
+
+# Perfil de AWS CLI (el usuario con mínimo privilegio) y región
 AWS_PERFIL="backup"
+AWS_REGION="eu-south-2"
 
 # ARN del topic SNS que manda los avisos por email
 SNS_TOPIC_ARN="arn:aws:sns:eu-south-2:123456789012:backup"
 
 # Carpetas locales que se copian, una por línea, entre comillas
 CARPETAS=(
-  "/home/usuario/documentos"
-  "/home/usuario/fotos"
+  "/mnt/backups/offsite"
+  "/mnt/backups/host"
 )
+
+# Cuántos snapshots se guardan
+KEEP_DAILY=7
+KEEP_WEEKLY=4
+KEEP_MONTHLY=6
+
+# (Opcional) Carpeta donde se guardan los logs. Por defecto: scripts/logs
+# DIR_LOGS="/var/log/backup"

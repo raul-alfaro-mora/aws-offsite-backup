@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # =============================================================
-# backup.sh: copia externa cifrada del homelab a AWS S3 (rclone + SNS)
-# Proyecto: homelab-backup-aws
-# Uso:      ./backup.sh [--dry-run] [--ayuda]
+# backup.sh: copia externa cifrada y deduplicada del homelab a AWS S3
+#            (restic + aviso por email con SNS)
+# Proyecto: small-business-backup-aws
+# Uso:      ./backup.sh [--dry-run] [--iniciar] [--ayuda]
 # =============================================================
 
 # Para el script ante cualquier error, variable sin definir o fallo en una tubería
@@ -10,13 +11,15 @@ set -euo pipefail
 
 # Por defecto el script trabaja de verdad; --dry-run lo cambia a simulación
 DRY_RUN=false
+INICIAR=false
 
 # Muestra cómo se usa el script
 mostrar_ayuda() {
   cat <<'AYUDA'
 Uso: backup.sh [opciones]
 
-  --dry-run   Simula: muestra lo que haría, sin subir ni enviar nada
+  --dry-run   Simula: muestra lo que haría, sin subir, borrar ni enviar nada
+  --iniciar   Crea el repositorio restic en S3 (solo la primera vez) y sale
   --ayuda     Muestra esta ayuda
 AYUDA
 }
@@ -25,12 +28,13 @@ AYUDA
 for arg in "$@"; do
   case "$arg" in
     --dry-run)         DRY_RUN=true ;;
+    --iniciar)         INICIAR=true ;;
     --ayuda|-h|--help) mostrar_ayuda; exit 0 ;;
     *)                 echo "Opción desconocida: $arg" >&2; mostrar_ayuda; exit 1 ;;
   esac
 done
 
-# ---------- Fase 6.2: configuración y requisitos ----------
+# ---------- Configuración y requisitos ----------
 
 # Carpeta donde está este script, para buscar backup.conf a su lado
 DIR_SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -47,7 +51,8 @@ fi
 source "$CONFIG"
 
 # Comprueba que las variables obligatorias existen y no están vacías
-for var in RCLONE_REMOTO AWS_PERFIL SNS_TOPIC_ARN; do
+for var in RESTIC_REPO RESTIC_PASSWORD_FILE AWS_PERFIL AWS_REGION SNS_TOPIC_ARN \
+           KEEP_DAILY KEEP_WEEKLY KEEP_MONTHLY; do
   if [ -z "${!var:-}" ]; then
     echo "ERROR: falta la variable $var en $CONFIG" >&2
     exit 1
@@ -61,14 +66,37 @@ if [ -z "${CARPETAS+x}" ] || [ "${#CARPETAS[@]}" -eq 0 ]; then
 fi
 
 # Comprueba que los programas que necesita están instalados
-for programa in rclone aws; do
+for programa in restic aws; do
   if ! command -v "$programa" > /dev/null; then
     echo "ERROR: no encuentro '$programa'. Instálalo antes de seguir." >&2
     exit 1
   fi
 done
 
-# ---------- Fase 6.4: log con fecha ----------
+# La contraseña del repositorio va en un archivo aparte (chmod 600)
+if [ ! -r "$RESTIC_PASSWORD_FILE" ]; then
+  echo "ERROR: no puedo leer el archivo de contraseña $RESTIC_PASSWORD_FILE" >&2
+  exit 1
+fi
+
+# restic y aws leen estas variables de entorno: qué repositorio, qué contraseña,
+# qué perfil de ~/.aws/credentials y qué región usar
+export RESTIC_REPOSITORY="$RESTIC_REPO"
+export RESTIC_PASSWORD_FILE
+export AWS_PROFILE="$AWS_PERFIL"
+export AWS_DEFAULT_REGION="$AWS_REGION"
+
+# Clase de almacenamiento de los datos (restic deja los metadatos en STANDARD)
+OPCIONES_S3=(-o "s3.storage-class=${S3_STORAGE_CLASS:-STANDARD}")
+
+# Solo la primera vez: crea el repositorio y sale
+if [ "$INICIAR" = true ]; then
+  restic init "${OPCIONES_S3[@]}"
+  echo "Repositorio creado. Guarda la contraseña de $RESTIC_PASSWORD_FILE en tu gestor de contraseñas."
+  exit 0
+fi
+
+# ---------- Log con fecha ----------
 
 # Carpeta de logs: la de backup.conf si la define, si no scripts/logs
 DIR_LOGS="${DIR_LOGS:-${DIR_SCRIPT}/logs}"
@@ -80,10 +108,10 @@ exec > >(tee -a "$LOG") 2>&1
 echo "Inicio: $(date '+%Y-%m-%d %H:%M:%S') en $(hostname)"
 echo "Log:    $LOG"
 
-# ---------- Fase 6.5: aviso por email (SNS) ----------
+# ---------- Aviso por email (SNS) ----------
 
-# La región va dentro del ARN (4º campo separado por ":")
-REGION_SNS="$(echo "$SNS_TOPIC_ARN" | cut -d: -f4)"
+# Resumen que se añade al email (se rellena tras el backup)
+RESUMEN=""
 
 # Envía el aviso; en simulación solo muestra lo que enviaría
 enviar_aviso() {
@@ -96,6 +124,7 @@ Fecha:    $(date '+%Y-%m-%d %H:%M:%S')
 Duración: ${SECONDS} s
 Carpetas: ${CARPETAS[*]}
 ${detalle}
+${RESUMEN}
 Log:      ${LOG}"
 
   if [ "$DRY_RUN" = true ]; then
@@ -106,8 +135,8 @@ Log:      ${LOG}"
   fi
 
   # Si falla el envío, avisa en el log pero no rompe el script
-  if ! aws sns publish --profile "$AWS_PERFIL" --region "$REGION_SNS" \
-       --topic-arn "$SNS_TOPIC_ARN" --subject "$asunto" --message "$mensaje" > /dev/null; then
+  if ! aws sns publish --topic-arn "$SNS_TOPIC_ARN" \
+       --subject "$asunto" --message "$mensaje" > /dev/null; then
     echo "AVISO: no se pudo enviar el email por SNS" >&2
   fi
 }
@@ -117,53 +146,81 @@ trap 'enviar_aviso ERROR "Fallo inesperado en la línea $LINENO"' ERR
 
 # Dice en qué modo va a trabajar
 if [ "$DRY_RUN" = true ]; then
-  echo "Modo: SIMULACIÓN (no se sube ni se envía nada)"
+  echo "Modo: SIMULACIÓN (no se sube, borra ni envía nada)"
 else
   echo "Modo: REAL"
 fi
 
 # Resumen de la configuración cargada
-echo "Remoto:   $RCLONE_REMOTO"
-echo "Perfil:   $AWS_PERFIL"
-echo "Carpetas: ${CARPETAS[*]}"
+echo "Repositorio: $RESTIC_REPO"
+echo "Perfil:      $AWS_PERFIL ($AWS_REGION)"
+echo "Carpetas:    ${CARPETAS[*]}"
+echo "Retención:   ${KEEP_DAILY} diarias, ${KEEP_WEEKLY} semanales, ${KEEP_MONTHLY} mensuales"
 
-# ---------- Fase 6.3: copia de cada carpeta ----------
+# ---------- Comprobar el repositorio ----------
 
-# Opciones de rclone; en simulación se le añade su propio --dry-run
-OPCIONES_RCLONE=(--verbose)
-if [ "$DRY_RUN" = true ]; then
-  OPCIONES_RCLONE+=(--dry-run)
+# Si no se puede abrir (no existe, contraseña mala, sin permisos...), error
+if ! restic cat config > /dev/null; then
+  echo "ERROR: no puedo abrir el repositorio. ¿Lo creaste con --iniciar?" >&2
+  enviar_aviso ERROR "No se pudo abrir el repositorio restic."
+  exit 1
 fi
 
-# Lista donde se apuntan las carpetas que fallen
+# ---------- Backup ----------
+
+# Lista donde se apuntan los fallos, y las carpetas que sí existen
 FALLOS=()
+EXISTENTES=()
 
 for carpeta in "${CARPETAS[@]}"; do
   # Si la carpeta no existe, se apunta como fallo y se pasa a la siguiente
   if [ ! -d "$carpeta" ]; then
     echo "ERROR: no existe la carpeta $carpeta" >&2
-    FALLOS+=("$carpeta")
+    FALLOS+=("no existe $carpeta")
     continue
   fi
-
-  # Destino: el remoto + el nombre de la carpeta (p. ej. aws-crypt:fotos)
-  destino="${RCLONE_REMOTO}$(basename "$carpeta")"
-  echo "Copiando $carpeta -> $destino"
-
-  # sync deja el destino igual que el origen; si falla, se apunta
-  if ! rclone sync "$carpeta" "$destino" "${OPCIONES_RCLONE[@]}"; then
-    FALLOS+=("$carpeta")
-  fi
+  EXISTENTES+=("$carpeta")
 done
+
+# Opciones del backup; en simulación se le añade el --dry-run de restic
+OPCIONES_BACKUP=(--tag auto "${OPCIONES_S3[@]}")
+OPCIONES_FORGET=(--keep-daily "$KEEP_DAILY" --keep-weekly "$KEEP_WEEKLY"
+                 --keep-monthly "$KEEP_MONTHLY" --prune)
+if [ "$DRY_RUN" = true ]; then
+  OPCIONES_BACKUP+=(--dry-run)
+  OPCIONES_FORGET+=(--dry-run)
+fi
+
+# Copia temporal de la salida de restic, para sacar el resumen al email
+SALIDA="$(mktemp)"
+
+if [ "${#EXISTENTES[@]}" -gt 0 ]; then
+  echo "== Backup de: ${EXISTENTES[*]}"
+  # Un solo snapshot con todas las carpetas; restic solo sube lo que ha cambiado
+  if restic backup "${EXISTENTES[@]}" "${OPCIONES_BACKUP[@]}" | tee "$SALIDA"; then
+    # Línea de restic con lo que se ha subido de verdad (lo nuevo)
+    RESUMEN="$(grep -E 'Added to the repo|would add' "$SALIDA" || true)"
+
+    # ---------- Retención: borrar snapshots viejos ----------
+    echo "== Retención (forget + prune)"
+    if ! restic forget "${OPCIONES_FORGET[@]}"; then
+      FALLOS+=("falló la limpieza (forget/prune)")
+    fi
+  else
+    # Código 3 = backup hecho, pero algunos archivos no se pudieron leer
+    FALLOS+=("restic backup terminó con errores (código ${PIPESTATUS[0]})")
+  fi
+fi
+rm -f "$SALIDA"
 
 # ---------- Resultado final y aviso ----------
 
-# OK si no hubo fallos, ERROR si alguna carpeta falló
+# OK si no hubo fallos, ERROR si algo falló
 if [ "${#FALLOS[@]}" -eq 0 ]; then
   echo "Resultado: OK"
   enviar_aviso OK "Todo copiado sin errores."
 else
-  echo "Resultado: ERROR en ${#FALLOS[@]} carpeta(s): ${FALLOS[*]}" >&2
-  enviar_aviso ERROR "Fallaron: ${FALLOS[*]}"
+  echo "Resultado: ERROR: $(printf '%s; ' "${FALLOS[@]}")" >&2
+  enviar_aviso ERROR "Fallos: $(printf '%s; ' "${FALLOS[@]}")"
   exit 1
 fi
