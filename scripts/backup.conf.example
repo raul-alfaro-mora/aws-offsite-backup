@@ -1,0 +1,18 @@
+# Configuración de backup.sh
+# Copia este archivo como backup.conf (en la misma carpeta) y pon tus valores.
+# backup.conf NO se sube a git: está en .gitignore.
+
+# Remoto crypt de rclone donde va el backup (nombre del remoto + ":")
+RCLONE_REMOTO="aws-crypt:"
+
+# Perfil de AWS CLI que usa el script (el usuario con mínimo privilegio)
+AWS_PERFIL="backup"
+
+# ARN del topic SNS que manda los avisos por email
+SNS_TOPIC_ARN="arn:aws:sns:eu-south-2:123456789012:backup"
+
+# Carpetas locales que se copian, una por línea, entre comillas
+CARPETAS=(
+  "/home/usuario/documentos"
+  "/home/usuario/fotos"
+)
