@@ -68,6 +68,53 @@ for programa in rclone aws; do
   fi
 done
 
+# ---------- Fase 6.4: log con fecha ----------
+
+# Carpeta de logs: la de backup.conf si la define, si no scripts/logs
+DIR_LOGS="${DIR_LOGS:-${DIR_SCRIPT}/logs}"
+mkdir -p "$DIR_LOGS"
+LOG="${DIR_LOGS}/backup-$(date +%Y-%m-%d_%H%M%S).log"
+
+# A partir de aquí, todo lo que se escriba sale en pantalla Y se guarda en el log
+exec > >(tee -a "$LOG") 2>&1
+echo "Inicio: $(date '+%Y-%m-%d %H:%M:%S') en $(hostname)"
+echo "Log:    $LOG"
+
+# ---------- Fase 6.5: aviso por email (SNS) ----------
+
+# La región va dentro del ARN (4º campo separado por ":")
+REGION_SNS="$(echo "$SNS_TOPIC_ARN" | cut -d: -f4)"
+
+# Envía el aviso; en simulación solo muestra lo que enviaría
+enviar_aviso() {
+  local estado="$1" detalle="$2"
+  local asunto="Backup ${estado} - $(hostname) - $(date +%Y-%m-%d)"
+  local mensaje
+  mensaje="Estado:   ${estado}
+Equipo:   $(hostname)
+Fecha:    $(date '+%Y-%m-%d %H:%M:%S')
+Duración: ${SECONDS} s
+Carpetas: ${CARPETAS[*]}
+${detalle}
+Log:      ${LOG}"
+
+  if [ "$DRY_RUN" = true ]; then
+    echo "--- [SIMULACIÓN] Se enviaría este email ---"
+    echo "Asunto: $asunto"
+    echo "$mensaje"
+    return
+  fi
+
+  # Si falla el envío, avisa en el log pero no rompe el script
+  if ! aws sns publish --profile "$AWS_PERFIL" --region "$REGION_SNS" \
+       --topic-arn "$SNS_TOPIC_ARN" --subject "$asunto" --message "$mensaje" > /dev/null; then
+    echo "AVISO: no se pudo enviar el email por SNS" >&2
+  fi
+}
+
+# Si el script se para por un error inesperado, también avisa
+trap 'enviar_aviso ERROR "Fallo inesperado en la línea $LINENO"' ERR
+
 # Dice en qué modo va a trabajar
 if [ "$DRY_RUN" = true ]; then
   echo "Modo: SIMULACIÓN (no se sube ni se envía nada)"
@@ -79,3 +126,44 @@ fi
 echo "Remoto:   $RCLONE_REMOTO"
 echo "Perfil:   $AWS_PERFIL"
 echo "Carpetas: ${CARPETAS[*]}"
+
+# ---------- Fase 6.3: copia de cada carpeta ----------
+
+# Opciones de rclone; en simulación se le añade su propio --dry-run
+OPCIONES_RCLONE=(--verbose)
+if [ "$DRY_RUN" = true ]; then
+  OPCIONES_RCLONE+=(--dry-run)
+fi
+
+# Lista donde se apuntan las carpetas que fallen
+FALLOS=()
+
+for carpeta in "${CARPETAS[@]}"; do
+  # Si la carpeta no existe, se apunta como fallo y se pasa a la siguiente
+  if [ ! -d "$carpeta" ]; then
+    echo "ERROR: no existe la carpeta $carpeta" >&2
+    FALLOS+=("$carpeta")
+    continue
+  fi
+
+  # Destino: el remoto + el nombre de la carpeta (p. ej. aws-crypt:fotos)
+  destino="${RCLONE_REMOTO}$(basename "$carpeta")"
+  echo "Copiando $carpeta -> $destino"
+
+  # sync deja el destino igual que el origen; si falla, se apunta
+  if ! rclone sync "$carpeta" "$destino" "${OPCIONES_RCLONE[@]}"; then
+    FALLOS+=("$carpeta")
+  fi
+done
+
+# ---------- Resultado final y aviso ----------
+
+# OK si no hubo fallos, ERROR si alguna carpeta falló
+if [ "${#FALLOS[@]}" -eq 0 ]; then
+  echo "Resultado: OK"
+  enviar_aviso OK "Todo copiado sin errores."
+else
+  echo "Resultado: ERROR en ${#FALLOS[@]} carpeta(s): ${FALLOS[*]}" >&2
+  enviar_aviso ERROR "Fallaron: ${FALLOS[*]}"
+  exit 1
+fi
