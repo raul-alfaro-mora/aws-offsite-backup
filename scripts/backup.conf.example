@@ -1,33 +1,33 @@
-# Configuración de backup.sh
-# Copia este archivo como backup.conf (en la misma carpeta) y pon tus valores.
-# backup.conf NO se sube a git: está en .gitignore.
+# Configuration for backup.sh
+# Copy this file to backup.conf (in the same folder) and set your values.
+# backup.conf is NOT uploaded to git: it is in .gitignore.
 
-# Repositorio restic en S3: s3:<endpoint de la región>/<bucket>/<carpeta>
-RESTIC_REPO="s3:s3.eu-south-2.amazonaws.com/mi-bucket/restic"
+# restic repository in S3: s3:<regional endpoint>/<bucket>/<folder>
+RESTIC_REPO="s3:s3.eu-south-2.amazonaws.com/my-bucket/restic"
 
-# Archivo con la contraseña del repositorio (chmod 600 y copia en tu gestor de contraseñas)
+# File with the repository password (chmod 600, and keep a copy in your password manager)
 RESTIC_PASSWORD_FILE="/root/.config/restic/password"
 
-# Clase de almacenamiento para los datos (STANDARD, STANDARD_IA, GLACIER_IR...)
+# Storage class for the data (STANDARD, STANDARD_IA, GLACIER_IR...)
 S3_STORAGE_CLASS="GLACIER_IR"
 
-# Perfil de AWS CLI (el usuario con mínimo privilegio) y región
-AWS_PERFIL="backup"
+# AWS CLI profile (the least-privilege backup user) and region
+AWS_PROFILE_NAME="backup"
 AWS_REGION="eu-south-2"
 
-# ARN del topic SNS que manda los avisos por email
+# ARN of the SNS topic that sends the email alerts
 SNS_TOPIC_ARN="arn:aws:sns:eu-south-2:123456789012:backup"
 
-# Carpetas locales que se copian, una por línea, entre comillas
-CARPETAS=(
+# Local folders to back up, one per line, in quotes
+BACKUP_PATHS=(
   "/mnt/backups/offsite"
   "/mnt/backups/host"
 )
 
-# Cuántos snapshots se guardan
+# How many snapshots to keep
 KEEP_DAILY=7
 KEEP_WEEKLY=4
 KEEP_MONTHLY=6
 
-# (Opcional) Carpeta donde se guardan los logs. Por defecto: scripts/logs
-# DIR_LOGS="/var/log/backup"
+# (Optional) Folder for the logs. Default: scripts/logs
+# LOG_DIR="/var/log/backup"

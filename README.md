@@ -17,7 +17,7 @@ I had local backups of my Proxmox server on a USB disk next to the server. If th
 
 ## Architecture
 
-<!-- TODO Raúl: diagram (Excalidraw) -> docs/diagram.png -->
+<!-- TODO: diagram (Excalidraw) -> docs/diagram.png -->
 
 ```
 Proxmox server
@@ -46,8 +46,6 @@ Why a second, uncompressed dump? A compressed file changes completely when 1 KB 
 - A Linux server (Proxmox, Debian, Ubuntu…). Proxmox is optional: you can back up any folders.
 - An AWS account. New to AWS? Follow the [console guide](docs/aws-console-guide.md).
 - `restic` 0.17 or newer and the AWS CLI on the server (`setup.sh` can install them).
-
-The scripts' messages and comments are in Spanish.
 
 ## Quick start
 
@@ -122,7 +120,7 @@ cd /opt/backup-aws/scripts
 | 2. AWS credentials | Runs `aws configure` for the `backup` user and checks who you are |
 | 3. Configure | Asks for bucket, region, email topic, storage class, folders and retention, and writes `backup.conf`. If you used CloudFormation, it can read the values from the stack |
 | 4. restic password | Creates a random password and shows it **once** so you save it |
-| 5. Create repository | `backup.sh --iniciar` |
+| 5. Create repository | `backup.sh --init` |
 | 6. Test | `backup.sh --dry-run`: shows what it would do, uploads nothing |
 | 7. Back up now | A real backup. You should get an "OK" email |
 | 8. Schedule | Writes the daily cron job at the time you choose |
@@ -148,7 +146,7 @@ cp backup.conf.example backup.conf
 chmod 600 backup.conf
 nano backup.conf          # bucket, region, SNS topic ARN and the folders to back up
 
-./backup.sh --iniciar     # creates the restic repository in the bucket (only once)
+./backup.sh --init        # creates the restic repository in the bucket (only once)
 ./backup.sh --dry-run     # shows what it would do, uploads nothing
 ./backup.sh               # first real backup, you should get an "OK" email
 
@@ -158,7 +156,7 @@ echo '30 5 * * * root /opt/backup-aws/scripts/backup.sh > /dev/null 2>&1' > /etc
 
 ### Optional: Proxmox
 
-To back up containers and VMs, create a second backup job that writes **uncompressed** dumps to a folder, and add that folder to `CARPETAS` in `backup.conf`:
+To back up containers and VMs, create a second backup job that writes **uncompressed** dumps to a folder, and add that folder to `BACKUP_PATHS` in `backup.conf`:
 
 ```bash
 mkdir -p /mnt/backups/offsite
@@ -218,7 +216,7 @@ Prices for eu-south-2 (December 2026, see the [disclaimer](#disclaimer)). Glacie
 | First upload (compressed) | 5.4 GB | ~300 GB |
 | Estimated cost | **~$0.20/month** | **~$5.50/month** |
 
-<!-- TODO Raúl: real cost from Cost Explorer after a few weeks -->
+<!-- TODO: real cost from Cost Explorer after a few weeks -->
 
 A full restore is the expensive part: reading from Glacier IR plus data transfer out of AWS (the first 100 GB per month are free). For 650 GB that's around $70, once. The reasoning, and why I didn't choose Standard, Backblaze B2 or Wasabi, is in [decision 8](docs/decisions.md).
 

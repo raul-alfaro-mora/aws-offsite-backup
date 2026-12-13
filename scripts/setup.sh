@@ -1,275 +1,275 @@
 #!/usr/bin/env bash
 # =============================================================
-# setup.sh: asistente con menús para instalar y usar backup.sh
-#           sin editar archivos a mano
-# Proyecto: small-business-backup-aws
-# Uso:      sudo ./setup.sh   (en la misma carpeta que backup.sh)
+# setup.sh: menu-driven assistant to install and use backup.sh
+#           without editing files by hand
+# Project:  small-business-backup-aws
+# Usage:    sudo ./setup.sh   (in the same folder as backup.sh)
 # =============================================================
 
-# Sin "set -e": whiptail devuelve error cuando pulsas Cancelar y no queremos que el script se pare
+# No "set -e": whiptail returns an error when you press Cancel and we don't want the script to stop
 set -uo pipefail
 
-DIR_SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-CONFIG="${DIR_SCRIPT}/backup.conf"
-BACKUP="${DIR_SCRIPT}/backup.sh"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CONFIG="${SCRIPT_DIR}/backup.conf"
+BACKUP="${SCRIPT_DIR}/backup.sh"
 CRON="/etc/cron.d/backup-aws"
-TITULO="small-business-backup-aws"
+TITLE="small-business-backup-aws"
 
-# backup.sh tiene que poder ejecutarse (al descargarlo a veces pierde el permiso x)
+# backup.sh must be executable (downloads sometimes lose the x permission)
 [ -f "$BACKUP" ] && [ ! -x "$BACKUP" ] && chmod +x "$BACKUP" 2>/dev/null
 
-# ---------- Utilidades de pantalla ----------
+# ---------- Screen helpers ----------
 
-# whiptail es el programa que dibuja los menús (el mismo del instalador de Debian)
+# whiptail is the program that draws the menus (the same one the Debian installer uses)
 if ! command -v whiptail > /dev/null; then
-  echo "Falta 'whiptail'. Instálalo con: apt install whiptail" >&2
+  echo "'whiptail' is missing. Install it with: apt install whiptail" >&2
   exit 1
 fi
 
-# Mensaje con botón OK
-aviso() { whiptail --title "$TITULO" --msgbox "$1" 0 0; }
+# Message with an OK button
+notice() { whiptail --title "$TITLE" --msgbox "$1" 0 0; }
 
-# Pregunta sí/no: devuelve 0 si es sí
-pregunta() { whiptail --title "$TITULO" --yesno "$1" 0 0; }
+# Yes/no question: returns 0 for yes
+ask() { whiptail --title "$TITLE" --yesno "$1" 0 0; }
 
-# Pide un texto. $1 = pregunta, $2 = valor por defecto. Lo escribe en la salida.
-pedir() { whiptail --title "$TITULO" --inputbox "$1" 0 70 "${2:-}" 3>&1 1>&2 2>&3; }
+# Ask for text. $1 = question, $2 = default value. Prints the answer.
+prompt() { whiptail --title "$TITLE" --inputbox "$1" 0 70 "${2:-}" 3>&1 1>&2 2>&3; }
 
-# Ejecuta un comando, muestra lo que sale y espera a que pulses Enter
-ejecutar() {
+# Run a command, show its output and wait for Enter
+run() {
   clear
   echo "\$ $*"
   echo
   "$@"
-  local codigo=$?
+  local code=$?
   echo
-  if [ $codigo -eq 0 ]; then echo "Terminado correctamente."; else echo "Terminó con errores (código $codigo)."; fi
-  read -rp "Pulsa Enter para volver al menú..." _
-  return $codigo
+  if [ $code -eq 0 ]; then echo "Finished successfully."; else echo "Finished with errors (exit code $code)."; fi
+  read -rp "Press Enter to go back to the menu..." _
+  return $code
 }
 
-# Lee un valor de backup.conf (si existe) para usarlo como valor por defecto.
-# $1 = variable, $2 = valor si no hay. Con listas (CARPETAS) devuelve todos los elementos.
-valor_actual() {
+# Read a value from backup.conf (if it exists) to use as the default.
+# $1 = variable, $2 = fallback value. For lists (BACKUP_PATHS) it returns every item.
+current_value() {
   local v=""
   [ -f "$CONFIG" ] && v=$( source "$CONFIG" 2>/dev/null; eval "echo \"\${$1[*]:-}\"" )
   echo "${v:-${2:-}}"
 }
 
-# Carga backup.conf y exporta lo que restic y aws necesitan (igual que backup.sh)
-cargar_config() {
+# Load backup.conf and export what restic and aws need (same as backup.sh)
+load_config() {
   if [ ! -f "$CONFIG" ]; then
-    aviso "Todavía no hay configuración. Usa primero \"Configurar\"."
+    notice "There is no configuration yet. Use \"Configure\" first."
     return 1
   fi
   source "$CONFIG"
   export RESTIC_REPOSITORY="$RESTIC_REPO" RESTIC_PASSWORD_FILE
-  export AWS_PROFILE="$AWS_PERFIL" AWS_DEFAULT_REGION="$AWS_REGION"
+  export AWS_PROFILE="$AWS_PROFILE_NAME" AWS_DEFAULT_REGION="$AWS_REGION"
 }
 
-necesita_root() {
+needs_root() {
   if [ "$(id -u)" -ne 0 ]; then
-    aviso "Este paso necesita root. Vuelve a abrir el asistente con: sudo $0"
+    notice "This step needs root. Open the assistant again with: sudo $0"
     return 1
   fi
 }
 
-# ---------- 1. Requisitos ----------
+# ---------- 1. Requirements ----------
 
-requisitos() {
-  local informe="" falta=()
+requirements() {
+  local report="" missing=()
   for p in restic aws; do
     if command -v "$p" > /dev/null; then
-      informe+="[OK] $p: $("$p" --version 2>&1 | head -1)\n"
+      report+="[OK] $p: $("$p" --version 2>&1 | head -1)\n"
     else
-      informe+="[FALTA] $p: no instalado\n"
-      falta+=("$p")
+      report+="[MISSING] $p: not installed\n"
+      missing+=("$p")
     fi
   done
-  [ -f "$BACKUP" ] && informe+="[OK] backup.sh en $DIR_SCRIPT\n" || informe+="[FALTA] No encuentro backup.sh junto a este asistente\n"
-  [ -f "$CONFIG" ] && informe+="[OK] backup.conf creado\n" || informe+="[--] backup.conf todavía no existe (paso Configurar)\n"
+  [ -f "$BACKUP" ] && report+="[OK] backup.sh in $SCRIPT_DIR\n" || report+="[MISSING] backup.sh not found next to this assistant\n"
+  [ -f "$CONFIG" ] && report+="[OK] backup.conf created\n" || report+="[--] backup.conf doesn't exist yet (Configure step)\n"
 
-  if [ ${#falta[@]} -eq 0 ]; then
-    aviso "$(echo -e "$informe")\nTodo listo."
+  if [ ${#missing[@]} -eq 0 ]; then
+    notice "$(echo -e "$report")\nAll set."
     return
   fi
-  if pregunta "$(echo -e "$informe")\n¿Instalo lo que falta con apt? (restic y awscli)"; then
-    necesita_root || return
-    local paquetes=()
-    for p in "${falta[@]}"; do [ "$p" = aws ] && paquetes+=(awscli) || paquetes+=("$p"); done
-    ejecutar apt-get install -y "${paquetes[@]}"
+  if ask "$(echo -e "$report")\nInstall what's missing with apt? (restic and awscli)"; then
+    needs_root || return
+    local packages=()
+    for p in "${missing[@]}"; do [ "$p" = aws ] && packages+=(awscli) || packages+=("$p"); done
+    run apt-get install -y "${packages[@]}"
   fi
 }
 
-# ---------- 2. Credenciales de AWS ----------
+# ---------- 2. AWS credentials ----------
 
-credenciales() {
-  local perfil
-  perfil=$(pedir "Nombre del perfil de AWS CLI para el usuario de backup:" "$(valor_actual AWS_PERFIL backup)") || return
-  perfil=${perfil:-backup}
-  aviso "Ahora te pedirá la Access Key ID y la Secret Access Key del usuario IAM de backup (NO las de admin), y la región.\n\nSe guardan en ~/.aws/credentials, nunca en backup.conf."
+credentials() {
+  local profile
+  profile=$(prompt "AWS CLI profile name for the backup user:" "$(current_value AWS_PROFILE_NAME backup)") || return
+  profile=${profile:-backup}
+  notice "Next you'll be asked for the Access Key ID and Secret Access Key of the backup IAM user (NOT your admin keys), and the region.\n\nThey are saved in ~/.aws/credentials, never in backup.conf."
   clear
-  aws configure --profile "$perfil"
+  aws configure --profile "$profile"
   echo
-  echo "Comprobando con qué usuario estás conectado:"
-  aws sts get-caller-identity --profile "$perfil"
-  read -rp "Debería decir \"user/...\" de tu usuario de backup. Pulsa Enter..." _
+  echo "Checking which user you are connected as:"
+  aws sts get-caller-identity --profile "$profile"
+  read -rp "It should say \"user/...\" with your backup user. Press Enter..." _
 }
 
-# ---------- 3. Configurar backup.conf ----------
+# ---------- 3. Configure backup.conf ----------
 
-configurar() {
-  local bucket region repo perfil sns clase carpetas diarias semanales mensuales pass_file
+configure() {
+  local bucket region repo profile sns class paths daily weekly monthly pass_file
 
-  if pregunta "¿Creaste la parte de AWS con la plantilla de CloudFormation?\n\nSi dices que sí, leo el bucket, la región y el topic SNS de sus Outputs (necesita permisos para leer el stack: usa el perfil admin)."; then
-    local stack perfil_admin
-    stack=$(pedir "Nombre del stack de CloudFormation:" "backup") || return
-    perfil_admin=$(pedir "Perfil de AWS CLI con permisos para leerlo:" "admin") || return
-    region=$(pedir "Región del stack:" "eu-south-2") || return
-    # Lee un Output del stack por su nombre
-    leer_output() {
-      aws cloudformation describe-stacks --stack-name "$stack" --region "$region" --profile "$perfil_admin" \
+  if ask "Did you create the AWS side with the CloudFormation template?\n\nIf yes, I'll read the bucket and the SNS topic from its Outputs (this needs permission to read the stack: use your admin profile)."; then
+    local stack admin_profile
+    stack=$(prompt "CloudFormation stack name:" "backup") || return
+    admin_profile=$(prompt "AWS CLI profile allowed to read it:" "admin") || return
+    region=$(prompt "Stack region:" "eu-south-2") || return
+    # Read one stack Output by its name
+    read_output() {
+      aws cloudformation describe-stacks --stack-name "$stack" --region "$region" --profile "$admin_profile" \
         --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" --output text
     }
     local error
-    if ! error=$(leer_output BucketName 2>&1); then aviso "No pude leer el stack:\n\n$error"; return; fi
-    bucket=$(leer_output BucketName)
-    sns=$(leer_output SnsTopicArn)
+    if ! error=$(read_output BucketName 2>&1); then notice "Could not read the stack:\n\n$error"; return; fi
+    bucket=$(read_output BucketName)
+    sns=$(read_output SnsTopicArn)
   fi
 
-  bucket=$(pedir "Nombre del bucket de S3:" "${bucket:-}") || return
-  region=$(pedir "Región de AWS (ej. eu-south-2):" "${region:-$(valor_actual AWS_REGION eu-south-2)}") || return
+  bucket=$(prompt "S3 bucket name:" "${bucket:-}") || return
+  region=$(prompt "AWS region (e.g. eu-south-2):" "${region:-$(current_value AWS_REGION eu-south-2)}") || return
   repo="s3:s3.${region}.amazonaws.com/${bucket}/restic"
-  repo=$(pedir "Repositorio restic (normalmente no hace falta cambiarlo):" "$repo") || return
-  perfil=$(pedir "Perfil de AWS CLI del usuario de backup:" "$(valor_actual AWS_PERFIL backup)") || return
-  sns=$(pedir "ARN del topic SNS para los emails:" "${sns:-$(valor_actual SNS_TOPIC_ARN)}") || return
+  repo=$(prompt "restic repository (you usually don't need to change it):" "$repo") || return
+  profile=$(prompt "AWS CLI profile of the backup user:" "$(current_value AWS_PROFILE_NAME backup)") || return
+  sns=$(prompt "SNS topic ARN for the emails:" "${sns:-$(current_value SNS_TOPIC_ARN)}") || return
 
-  clase=$(whiptail --title "$TITULO" --menu "Clase de almacenamiento (lo nuevo que se suba):" 0 0 0 \
-    GLACIER_IR  "Barata y se lee al momento (recomendada)" \
-    STANDARD_IA "Más cara, mínimo 30 días" \
-    STANDARD    "La más cara, sin mínimos" 3>&1 1>&2 2>&3) || return
+  class=$(whiptail --title "$TITLE" --menu "Storage class (for new uploads):" 0 0 0 \
+    GLACIER_IR  "Cheap and readable right away (recommended)" \
+    STANDARD_IA "More expensive, 30-day minimum" \
+    STANDARD    "Most expensive, no minimums" 3>&1 1>&2 2>&3) || return
 
-  carpetas=$(pedir "Carpetas a copiar, separadas por espacios (sin espacios dentro de cada ruta):" \
-    "$(valor_actual CARPETAS "/mnt/backups/offsite /mnt/backups/host")") || return
+  paths=$(prompt "Folders to back up, separated by spaces (no spaces inside each path):" \
+    "$(current_value BACKUP_PATHS "/mnt/backups/offsite /mnt/backups/host")") || return
 
-  diarias=$(pedir "¿Cuántas copias diarias guardo?" "$(valor_actual KEEP_DAILY 7)") || return
-  semanales=$(pedir "¿Cuántas semanales?" "$(valor_actual KEEP_WEEKLY 4)") || return
-  mensuales=$(pedir "¿Cuántas mensuales?" "$(valor_actual KEEP_MONTHLY 6)") || return
-  pass_file=$(valor_actual RESTIC_PASSWORD_FILE /root/.config/restic/password)
+  daily=$(prompt "How many daily snapshots to keep?" "$(current_value KEEP_DAILY 7)") || return
+  weekly=$(prompt "How many weekly?" "$(current_value KEEP_WEEKLY 4)") || return
+  monthly=$(prompt "How many monthly?" "$(current_value KEEP_MONTHLY 6)") || return
+  pass_file=$(current_value RESTIC_PASSWORD_FILE /root/.config/restic/password)
 
-  # Comprueba que las carpetas existen (solo avisa: a lo mejor aún no las has creado)
-  local faltan=""
-  for c in $carpetas; do [ -d "$c" ] || faltan+="  $c\n"; done
-  [ -n "$faltan" ] && aviso "Ojo, estas carpetas no existen ahora mismo:\n\n$faltan\nbackup.sh avisará por email si siguen sin existir."
+  # Check that the folders exist (only a warning: maybe you haven't created them yet)
+  local not_found=""
+  for c in $paths; do [ -d "$c" ] || not_found+="  $c\n"; done
+  [ -n "$not_found" ] && notice "Heads up, these folders don't exist right now:\n\n$not_found\nbackup.sh will send an error email if they still don't exist."
 
-  # Escribe backup.conf (guarda una copia del anterior)
-  [ -f "$CONFIG" ] && cp "$CONFIG" "${CONFIG}.anterior"
+  # Write backup.conf (keeps a copy of the previous one)
+  [ -f "$CONFIG" ] && cp "$CONFIG" "${CONFIG}.previous"
   {
-    echo "# Generado por setup.sh el $(date '+%F %T'). Puedes editarlo a mano."
+    echo "# Generated by setup.sh on $(date '+%F %T'). You can edit it by hand."
     echo "RESTIC_REPO=\"$repo\""
     echo "RESTIC_PASSWORD_FILE=\"$pass_file\""
-    echo "S3_STORAGE_CLASS=\"$clase\""
-    echo "AWS_PERFIL=\"$perfil\""
+    echo "S3_STORAGE_CLASS=\"$class\""
+    echo "AWS_PROFILE_NAME=\"$profile\""
     echo "AWS_REGION=\"$region\""
     echo "SNS_TOPIC_ARN=\"$sns\""
-    echo "CARPETAS=("
-    for c in $carpetas; do echo "  \"$c\""; done
+    echo "BACKUP_PATHS=("
+    for c in $paths; do echo "  \"$c\""; done
     echo ")"
-    echo "KEEP_DAILY=$diarias"
-    echo "KEEP_WEEKLY=$semanales"
-    echo "KEEP_MONTHLY=$mensuales"
+    echo "KEEP_DAILY=$daily"
+    echo "KEEP_WEEKLY=$weekly"
+    echo "KEEP_MONTHLY=$monthly"
   } > "$CONFIG"
   chmod 600 "$CONFIG"
-  aviso "Guardado en $CONFIG\n\n$(cat "$CONFIG")"
+  notice "Saved to $CONFIG\n\n$(cat "$CONFIG")"
 }
 
-# ---------- 4. Contraseña de restic ----------
+# ---------- 4. restic password ----------
 
-contrasena() {
-  local fichero
-  fichero=$(valor_actual RESTIC_PASSWORD_FILE /root/.config/restic/password)
-  if [ -s "$fichero" ]; then
-    aviso "Ya existe una contraseña en $fichero.\n\nNo la cambio: si el repositorio ya está creado, perderías el acceso a las copias."
+password() {
+  local file
+  file=$(current_value RESTIC_PASSWORD_FILE /root/.config/restic/password)
+  if [ -s "$file" ]; then
+    notice "A password already exists in $file.\n\nI won't change it: if the repository already exists, you would lose access to your backups."
     return
   fi
-  pregunta "Voy a crear una contraseña aleatoria en:\n$fichero\n\nTe la enseñaré UNA vez para que la guardes en tu gestor de contraseñas. Sin ella no se puede restaurar NADA. ¿Sigo?" || return
-  mkdir -p "$(dirname "$fichero")"
-  ( umask 077; openssl rand -base64 32 > "$fichero" )
-  chmod 600 "$fichero"
-  aviso "Contraseña del repositorio (cópiala AHORA en tu gestor de contraseñas):\n\n$(cat "$fichero")"
+  ask "I'll create a random password in:\n$file\n\nI'll show it ONCE so you can save it in your password manager. Without it NOTHING can be restored. Continue?" || return
+  mkdir -p "$(dirname "$file")"
+  ( umask 077; openssl rand -base64 32 > "$file" )
+  chmod 600 "$file"
+  notice "Repository password (copy it NOW to your password manager):\n\n$(cat "$file")"
 }
 
-# ---------- 5–7. Usar backup.sh ----------
+# ---------- 5-7. Use backup.sh ----------
 
-iniciar()  { ejecutar bash "$BACKUP" --iniciar; }
-probar()   { ejecutar bash "$BACKUP" --dry-run; }
-copiar()   { pregunta "Hago una copia real ahora y la subo a S3. ¿Sigo?" && ejecutar bash "$BACKUP"; }
+init_repo()  { run bash "$BACKUP" --init; }
+dry_run()    { run bash "$BACKUP" --dry-run; }
+backup_now() { ask "I'll make a real backup now and upload it to S3. Continue?" && run bash "$BACKUP"; }
 
-# ---------- 8. Programar con cron ----------
+# ---------- 8. Schedule with cron ----------
 
-programar() {
-  necesita_root || return
-  local actual hora min
-  actual=$( [ -f "$CRON" ] && awk '{printf "%02d:%02d", $2, $1}' "$CRON" || echo "05:30")
-  hora=$(pedir "¿A qué hora se hace la copia cada día? (HH:MM, 24 h)\nPonla después de tus backups locales." "$actual") || return
-  if ! [[ "$hora" =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]]; then aviso "Hora no válida: $hora"; return; fi
-  min=$((10#${hora#*:})); hora=$((10#${hora%:*}))
-  echo "$min $hora * * * root /bin/bash $BACKUP > /dev/null 2>&1" > "$CRON"
-  aviso "Programado todos los días a las $(printf '%02d:%02d' "$hora" "$min").\n\nArchivo: $CRON\n$(cat "$CRON")"
+schedule() {
+  needs_root || return
+  local current hour min
+  current=$( [ -f "$CRON" ] && awk '{printf "%02d:%02d", $2, $1}' "$CRON" || echo "05:30")
+  hour=$(prompt "What time should the daily backup run? (HH:MM, 24 h)\nSet it after your local backups." "$current") || return
+  if ! [[ "$hour" =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]]; then notice "Invalid time: $hour"; return; fi
+  min=$((10#${hour#*:})); hour=$((10#${hour%:*}))
+  echo "$min $hour * * * root /bin/bash $BACKUP > /dev/null 2>&1" > "$CRON"
+  notice "Scheduled every day at $(printf '%02d:%02d' "$hour" "$min").\n\nFile: $CRON\n$(cat "$CRON")"
 }
 
-# ---------- 9. Ver copias ----------
+# ---------- 9. List backups ----------
 
-ver_copias() {
-  cargar_config || return
-  ejecutar restic snapshots
+list_snapshots() {
+  load_config || return
+  run restic snapshots
 }
 
-# ---------- 10. Restaurar ----------
+# ---------- 10. Restore ----------
 
-restaurar() {
-  cargar_config || return
-  local lista snap ruta destino
-  lista=$(restic snapshots --compact 2>/dev/null | awk '$1 ~ /^[0-9a-f]{8}$/ {print $1, $2"_"$3}')
-  if [ -z "$lista" ]; then aviso "No encuentro copias (o no puedo abrir el repositorio)."; return; fi
+restore() {
+  load_config || return
+  local list snap path target
+  list=$(restic snapshots --compact 2>/dev/null | awk '$1 ~ /^[0-9a-f]{8}$/ {print $1, $2"_"$3}')
+  if [ -z "$list" ]; then notice "No backups found (or I can't open the repository)."; return; fi
   # shellcheck disable=SC2086
-  snap=$(whiptail --title "$TITULO" --menu "¿Qué copia restauro?" 0 0 0 latest "La más reciente" $lista 3>&1 1>&2 2>&3) || return
-  ruta=$(pedir "¿Qué restauro? Una ruta o patrón (ej. /mnt/backups/offsite/dump/vzdump-lxc-103-*.tar).\nVacío = todo." "") || return
-  destino=$(pedir "¿Dónde lo dejo? (carpeta nueva; no toco los originales)" "/tmp/restaurado") || return
-  if [ -n "$ruta" ]; then
-    ejecutar restic restore "$snap" --target "$destino" --include "$ruta"
+  snap=$(whiptail --title "$TITLE" --menu "Which backup should I restore?" 0 0 0 latest "The most recent one" $list 3>&1 1>&2 2>&3) || return
+  path=$(prompt "What should I restore? A path or pattern (e.g. /mnt/backups/offsite/dump/vzdump-lxc-103-*.tar).\nEmpty = everything." "") || return
+  target=$(prompt "Where should I put it? (a new folder; originals are not touched)" "/tmp/restored") || return
+  if [ -n "$path" ]; then
+    run restic restore "$snap" --target "$target" --include "$path"
   else
-    ejecutar restic restore "$snap" --target "$destino"
+    run restic restore "$snap" --target "$target"
   fi
-  aviso "Los archivos están en $destino, con su ruta original dentro.\n\nPara un contenedor de Proxmox:\npct restore <ID nuevo> <ruta al .tar> --storage local-lvm"
+  notice "The files are in $target, with their original path inside.\n\nFor a Proxmox container:\npct restore <new ID> <path to the .tar> --storage local-lvm"
 }
 
-# ---------- Menú principal ----------
+# ---------- Main menu ----------
 
 while true; do
-  opcion=$(whiptail --title "$TITULO" --menu "Elige un paso. La primera vez, ve en orden del 1 al 8." 0 0 0 \
-    1 "Comprobar requisitos (restic, AWS CLI)" \
-    2 "Credenciales de AWS del usuario de backup" \
-    3 "Configurar (bucket, carpetas, retención)" \
-    4 "Crear la contraseña de restic" \
-    5 "Crear el repositorio en S3 (solo la primera vez)" \
-    6 "Prueba sin subir nada (--dry-run)" \
-    7 "Hacer una copia ahora" \
-    8 "Programar la copia diaria" \
-    9 "Ver las copias que hay" \
-    10 "Restaurar" \
-    0 "Salir" 3>&1 1>&2 2>&3) || break
-  case "$opcion" in
-    1) requisitos ;;
-    2) credenciales ;;
-    3) configurar ;;
-    4) contrasena ;;
-    5) iniciar ;;
-    6) probar ;;
-    7) copiar ;;
-    8) programar ;;
-    9) ver_copias ;;
-    10) restaurar ;;
+  option=$(whiptail --title "$TITLE" --menu "Pick a step. The first time, go in order from 1 to 8." 0 0 0 \
+    1 "Check requirements (restic, AWS CLI)" \
+    2 "AWS credentials for the backup user" \
+    3 "Configure (bucket, folders, retention)" \
+    4 "Create the restic password" \
+    5 "Create the repository in S3 (first time only)" \
+    6 "Test without uploading anything (--dry-run)" \
+    7 "Back up now" \
+    8 "Schedule the daily backup" \
+    9 "List backups" \
+    10 "Restore" \
+    0 "Exit" 3>&1 1>&2 2>&3) || break
+  case "$option" in
+    1) requirements ;;
+    2) credentials ;;
+    3) configure ;;
+    4) password ;;
+    5) init_repo ;;
+    6) dry_run ;;
+    7) backup_now ;;
+    8) schedule ;;
+    9) list_snapshots ;;
+    10) restore ;;
     0) break ;;
   esac
 done
