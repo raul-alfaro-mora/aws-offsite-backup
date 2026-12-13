@@ -1,0 +1,113 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >
+  small-business-backup-aws: private versioned S3 bucket for restic, least-privilege IAM user,
+  SNS email alerts. (Create the AWS Budgets alert separately: it isn't available in every region's CloudFormation.)
+
+Parameters:
+  BucketName:
+    Type: String
+    Description: Globally unique bucket name (lowercase, numbers and hyphens). Tip - add your account ID.
+    AllowedPattern: "^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$"
+  AlertEmail:
+    Type: String
+    Description: Email that receives the OK / ERROR messages (you must confirm the subscription).
+  OldVersionsDays:
+    Type: Number
+    Default: 90
+    MinValue: 1
+    Description: Days that deleted or overwritten objects are kept (protection against a stolen key).
+  UserName:
+    Type: String
+    Default: backup
+    Description: Name of the IAM user the server will use.
+Resources:
+  BackupBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Ref BucketName
+      VersioningConfiguration:
+        Status: Enabled
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        IgnorePublicAcls: true
+        BlockPublicPolicy: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      LifecycleConfiguration:
+        Rules:
+          - Id: expire-old-versions
+            Status: Enabled
+            NoncurrentVersionExpiration:
+              NoncurrentDays: !Ref OldVersionsDays
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 7
+          - Id: remove-expired-delete-markers
+            Status: Enabled
+            ExpiredObjectDeleteMarker: true
+
+  AlertTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub "${UserName}-alerts"
+
+  AlertSubscription:
+    Type: AWS::SNS::Subscription
+    Properties:
+      TopicArn: !Ref AlertTopic
+      Protocol: email
+      Endpoint: !Ref AlertEmail
+
+  BackupUser:
+    Type: AWS::IAM::User
+    Properties:
+      UserName: !Ref UserName
+      Policies:
+        - PolicyName: backup-s3-sns
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ListTheBackupBucket
+                Effect: Allow
+                Action:
+                  - s3:ListBucket
+                  - s3:GetBucketLocation
+                  - s3:ListBucketMultipartUploads
+                Resource: !GetAtt BackupBucket.Arn
+              - Sid: ReadWriteCurrentObjectsOnly
+                Effect: Allow
+                Action:
+                  - s3:PutObject
+                  - s3:GetObject
+                  - s3:DeleteObject
+                  - s3:AbortMultipartUpload
+                  - s3:ListMultipartUploadParts
+                Resource: !Sub "${BackupBucket.Arn}/*"
+              - Sid: SendBackupEmails
+                Effect: Allow
+                Action: sns:Publish
+                Resource: !Ref AlertTopic
+
+Outputs:
+  BucketName:
+    Description: Bucket for backup.conf
+    Value: !Ref BackupBucket
+  ResticRepo:
+    Description: Value for RESTIC_REPO in backup.conf
+    Value: !Sub "s3:s3.${AWS::Region}.amazonaws.com/${BackupBucket}/restic"
+  SnsTopicArn:
+    Description: Value for SNS_TOPIC_ARN in backup.conf
+    Value: !Ref AlertTopic
+  Region:
+    Description: Value for AWS_REGION in backup.conf
+    Value: !Ref AWS::Region
+  NextStep:
+    Description: Create the access key yourself (it is not stored in CloudFormation)
+    Value: !Sub "aws iam create-access-key --user-name ${UserName}"

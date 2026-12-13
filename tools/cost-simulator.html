@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Backup cost simulator · small-business-backup-aws</title>
+<style>
+  :root {
+    --bg: #f7f7f5; --card: #ffffff; --text: #1d1d1b; --muted: #6b6b66;
+    --line: #e3e3de; --accent: #2f6f5e; --accent-soft: #e4f0ec; --warn: #9a5b00; --warn-soft: #fbf1e1;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #161615; --card: #1f1f1d; --text: #ecece8; --muted: #a3a39c;
+            --line: #33332f; --accent: #6cc3a8; --accent-soft: #1e302a; --warn: #e3a64a; --warn-soft: #33281a; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
+  main { max-width: 980px; margin: 0 auto; padding: 32px 20px 60px; }
+  h1 { font-size: 24px; margin: 0 0 4px; }
+  h2 { font-size: 16px; margin: 0 0 12px; }
+  p.lead { color: var(--muted); margin: 0 0 24px; }
+  .grid { display: grid; grid-template-columns: 340px 1fr; gap: 20px; }
+  @media (max-width: 800px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 18px; }
+  label { display: block; font-weight: 600; margin: 14px 0 4px; }
+  label:first-of-type { margin-top: 0; }
+  label.check { font-weight: 400; display: flex; gap: 8px; align-items: center; }
+  .hint { color: var(--muted); font-size: 13px; font-weight: 400; }
+  input[type=number], select { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px;
+    background: var(--bg); color: var(--text); font: inherit; }
+  .row { display: flex; gap: 8px; }
+  .row > * { flex: 1; }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 16px; }
+  @media (max-width: 560px) { .stats { grid-template-columns: 1fr; } }
+  .stat { background: var(--accent-soft); border-radius: 8px; padding: 12px 14px; }
+  .stat .v { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .stat .k { font-size: 13px; color: var(--muted); }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 7px 6px; border-bottom: 1px solid var(--line); }
+  th { font-size: 13px; color: var(--muted); font-weight: 600; }
+  td.n, th.n { text-align: right; }
+  tr.sel td { background: var(--accent-soft); font-weight: 600; }
+  .note { background: var(--warn-soft); color: var(--text); border-left: 3px solid var(--warn); padding: 10px 12px; border-radius: 6px; margin-top: 12px; font-size: 14px; }
+  .pc { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
+  .pc ul { margin: 4px 0 0; padding-left: 18px; }
+  .pc h3 { font-size: 14px; margin: 0; }
+  details { margin-top: 16px; }
+  summary { cursor: pointer; font-weight: 600; }
+  footer { color: var(--muted); font-size: 13px; margin-top: 24px; }
+  a { color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Backup cost simulator</h1>
+  <p class="lead">Estimate what an offsite restic backup costs in Amazon S3 (and two alternatives), per month and for a full restore.
+    Prices: AWS eu-south-2 (Spain), checked December 2026. <a href="#disclaimer">Read the disclaimer</a>.</p>
+
+  <div class="grid">
+    <section class="card" aria-label="Inputs">
+      <h2>Your server</h2>
+
+      <label for="size">Data to back up (GB) <span class="hint">· on the server, before compression</span></label>
+      <input id="size" type="number" min="1" step="1" value="10">
+
+      <label class="check"><input id="churnOn" type="checkbox"> I know how much new data I upload per day</label>
+      <div id="churnBox" hidden>
+        <label for="churn">New data per day (MB) <span class="hint">· the "Added to the repository … stored" line restic prints after each backup</span></label>
+        <input id="churn" type="number" min="0" step="10" value="100">
+      </div>
+      <p class="hint" id="churnAuto"></p>
+
+      <label for="cls">Storage class</label>
+      <select id="cls"></select>
+
+      <label for="ver">S3 versioning: keep old versions for</label>
+      <select id="ver">
+        <option value="0">Off (no ransomware protection)</option>
+        <option value="30">30 days</option>
+        <option value="90" selected>90 days (this project)</option>
+      </select>
+
+      <details>
+        <summary>Assumptions</summary>
+        <p class="hint">No compression is assumed, because how much restic can compress depends on your data
+          (text, databases and system files shrink a lot; videos, photos and zip files barely shrink). Your real cost is usually lower.
+          If you don't enter your new data per day, the simulator assumes 100 MB a day: the background changes of a small server, whatever its size.
+          Restic only uploads new pieces of data. New data stays in the repository about 30 days on average before
+          <code>forget --prune</code> deletes it (retention 7 daily / 4 weekly / 6 monthly). With versioning, deleted data stays as an
+          old version for the days you choose. Classes with a minimum storage duration bill every piece for at least that time.
+          Restore = downloading the whole repository once. The first 100 GB per month of data transfer out of AWS are free.</p>
+      </details>
+    </section>
+
+    <section>
+      <div class="card">
+        <div class="stats">
+          <div class="stat"><div class="v" id="o-month">–</div><div class="k">per month</div></div>
+          <div class="stat"><div class="v" id="o-year">–</div><div class="k">per year</div></div>
+          <div class="stat"><div class="v" id="o-restore">–</div><div class="k">one full restore</div></div>
+        </div>
+        <table>
+          <tbody id="breakdown"></tbody>
+        </table>
+        <div id="warn"></div>
+        <div class="pc">
+          <div><h3>Pros</h3><ul id="pros"></ul></div>
+          <div><h3>Cons</h3><ul id="cons"></ul></div>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top:20px">
+        <h2>All options with your numbers</h2>
+        <table>
+          <thead><tr><th>Option</th><th class="n">Stored (GB)</th><th class="n">Per month</th><th class="n">Full restore</th><th>Restore time</th></tr></thead>
+          <tbody id="compare"></tbody>
+        </table>
+        <p class="hint">Click a row to select it. Backblaze B2 and Wasabi work with restic too: change <code>RESTIC_REPO</code> in <code>backup.conf</code>.</p>
+      </div>
+    </section>
+  </div>
+
+  <footer id="disclaimer">
+    <strong>Disclaimer:</strong> these are estimates, not quotes. Prices change and depend on the region, taxes and your real usage.
+    Check <a href="https://aws.amazon.com/s3/pricing/">AWS S3 pricing</a>, <a href="https://www.backblaze.com/cloud-storage/pricing">Backblaze B2</a>
+    and <a href="https://wasabi.com/pricing">Wasabi</a> before you deploy, and set an AWS Budgets alert.
+    Part of <a href="https://github.com/Trox-gm/small-business-backup-aws">small-business-backup-aws</a>.
+  </footer>
+</main>
+
+<script>
+// Prices in USD. AWS: eu-south-2 public price list, December 2026.
+const EGRESS = { free: 100, perGB: 0.09 };       // AWS data transfer out to the internet
+const OPTIONS = {
+  GLACIER_IR: {
+    name: "S3 Glacier Instant Retrieval", short: "Glacier IR", store: 0.005, minDays: 90, minSizeKB: 128,
+    retrieve: 0.03, put: 0.02 / 1000, egress: true, time: "Minutes (as fast as your connection)", restic: true,
+    pros: ["One of the cheapest classes that you can read instantly", "restic works with it without changes", "This project's default"],
+    cons: ["$0.03 per GB to read: restores and big checks cost money", "Every piece is billed at least 90 days", "Objects under 128 KB are billed as 128 KB"]
+  },
+  STANDARD: {
+    name: "S3 Standard", short: "Standard", store: 0.023, minDays: 0, retrieve: 0, put: 0.0053 / 1000, egress: true,
+    time: "Minutes (as fast as your connection)", restic: true,
+    pros: ["No minimum duration, no fee to read", "Simplest option"],
+    cons: ["4.6 times the storage price of Glacier IR", "Expensive for data you almost never read"]
+  },
+  STANDARD_IA: {
+    name: "S3 Standard-IA", short: "Standard-IA", store: 0.0125, minDays: 30, minSizeKB: 128,
+    retrieve: 0.01, put: 0.01 / 1000, egress: true, time: "Minutes (as fast as your connection)", restic: true,
+    pros: ["Cheaper than Standard", "Only 30 days minimum"],
+    cons: ["2.5 times the storage price of Glacier IR", "$0.01 per GB to read"]
+  },
+  GLACIER: {
+    name: "S3 Glacier Flexible Retrieval", short: "Glacier Flexible", store: 0.00405, minDays: 90,
+    retrieve: 0.012, put: 0.036 / 1000, egress: true, time: "3–5 hours, after a manual restore request", restic: false,
+    pros: ["A bit cheaper than Glacier IR"],
+    cons: ["Data is archived: AWS must unarchive it (3–5 hours) before restic can read it", "restic support is experimental", "90 days minimum"]
+  },
+  DEEP_ARCHIVE: {
+    name: "S3 Glacier Deep Archive", short: "Deep Archive", store: 0.0018, minDays: 180,
+    retrieve: 0.024, put: 0.06 / 1000, egress: true, time: "12–48 hours, after a manual restore request", restic: false,
+    pros: ["The cheapest storage in AWS"],
+    cons: ["Restores take 12–48 hours", "180 days minimum", "restic support is experimental", "Too slow for a business"]
+  },
+  B2: {
+    name: "Backblaze B2 (not AWS)", short: "Backblaze B2", store: 0.00695, minDays: 0, retrieve: 0, put: 0, egress: false,
+    egressFreeMultiple: 3, time: "Minutes (as fast as your connection)", restic: true, freeGB: 10,
+    pros: ["No minimum duration or size", "Free download up to 3 times what you store per month", "First 10 GB free"],
+    cons: ["Storage is a bit more expensive than Glacier IR", "Not AWS: no IAM, SNS or the rest of this setup", "Price shown is the US region"]
+  },
+  WASABI: {
+    name: "Wasabi (not AWS)", short: "Wasabi", store: 0.00799, minDays: 90, retrieve: 0, put: 0, egress: false,
+    minBillGB: 1024, time: "Minutes (as fast as your connection)", restic: true,
+    pros: ["Free downloads and requests (fair use)"],
+    cons: ["You pay for at least 1 TB, even if you store 5 GB", "90 days minimum", "Not AWS: no IAM, SNS or the rest of this setup"]
+  }
+};
+
+const $ = id => document.getElementById(id);
+const money = v => v === 0 ? "$0" : v < 0.01 ? "<$0.01" : "$" + v.toFixed(v < 10 ? 2 : 0);
+const gb = v => v < 10 ? v.toFixed(1) : Math.round(v).toLocaleString("en-US");
+
+function calc(key, inp) {
+  const o = OPTIONS[key];
+  const base = inp.size;                            // first upload (no compression assumed)
+  const churn = inp.churnMB / 1024;                 // GB of new data per day
+  const life = 30;                                  // average days new data stays before prune deletes it
+  const live = base + churn * life;                 // what the repository holds
+  // Deleted data: kept as old version for "ver" days; classes with a minimum bill at least (min - life) more days.
+  const billedAfterDelete = Math.max(inp.ver, o.minDays - life, 0);
+  const oldVersions = churn * billedAfterDelete;
+  let billed = live + oldVersions;
+  if (o.freeGB) billed = Math.max(0, billed - o.freeGB);
+  if (o.minBillGB) billed = Math.max(billed, o.minBillGB);
+  const storage = billed * o.store;
+  const puts = (churn * 1024 / 16) * 30 * o.put;    // restic writes ~16 MB packs
+  const month = storage + puts;
+  const egress = o.egress ? Math.max(0, live - EGRESS.free) * EGRESS.perGB : 0;
+  const restore = live * o.retrieve + egress;
+  return { o, live, oldVersions, billed, storage, puts, month, retrieveCost: live * o.retrieve, egress, restore };
+}
+
+function read() {
+  const size = +$("size").value || 0;
+  const on = $("churnOn").checked;
+  $("churnBox").hidden = !on;
+  const churnMB = on ? (+$("churn").value || 0) : 100;   // default: ~100 MB/day of background changes
+  $("churnAuto").textContent = on ? "" : "Assumed changes per day: 100 MB (logs, small databases, updates of a small server). Unchanged data is never uploaded again. If you add files every day (photos, documents), tick the box and add them.";
+  return { size, churnMB, ver: +$("ver").value, cls: $("cls").value };
+}
+
+function render() {
+  const inp = read();
+  const r = calc(inp.cls, inp);
+  $("o-month").textContent = money(r.month);
+  $("o-year").textContent = money(r.month * 12);
+  $("o-restore").textContent = money(r.restore);
+  $("breakdown").innerHTML = `
+    <tr><td>Backup repository (current data + recent history)</td><td class="n">${gb(r.live)} GB</td></tr>
+    <tr><td>Deleted data still billed (versions / minimum duration)</td><td class="n">${gb(r.oldVersions)} GB</td></tr>
+    ${r.o.minBillGB ? `<tr><td>Minimum billed</td><td class="n">${gb(r.o.minBillGB)} GB</td></tr>` : ""}
+    <tr><td>Storage per month</td><td class="n">${money(r.storage)}</td></tr>
+    <tr><td>Upload requests per month</td><td class="n">${money(r.puts)}</td></tr>
+    <tr><td>Full restore: reading the data</td><td class="n">${money(r.retrieveCost)}</td></tr>
+    <tr><td>Full restore: download from ${r.o.egress ? "AWS" : "provider"}</td><td class="n">${r.o.egress ? money(r.egress) : "Free*"}</td></tr>
+    <tr><td>Restore time</td><td class="n">${r.o.time}</td></tr>`;
+  const warns = [];
+  if (!r.o.restic) warns.push("This class archives the data: AWS has to unarchive it (hours) before anyone can read it. restic keeps its small metadata files in S3 Standard, so daily backups work, but restore and prune have to wait for AWS, and restic's support for this is still experimental. Not recommended.");
+  if (inp.ver === 0) warns.push("Without versioning, anyone with the backup user's key can delete your backups for good.");
+  if (r.o.minBillGB && r.live < r.o.minBillGB) warns.push(`You store ${gb(r.live)} GB but pay for ${gb(r.o.minBillGB)} GB.`);
+  if (!r.o.egress) warns.push("* Free within the provider's fair-use limits.");
+  $("warn").innerHTML = warns.map(w => `<div class="note">${w}</div>`).join("");
+  $("pros").innerHTML = r.o.pros.map(p => `<li>${p}</li>`).join("");
+  $("cons").innerHTML = r.o.cons.map(c => `<li>${c}</li>`).join("");
+  $("compare").innerHTML = Object.keys(OPTIONS).map(k => {
+    const c = calc(k, inp);
+    return `<tr data-k="${k}" class="${k === inp.cls ? "sel" : ""}" style="cursor:pointer">
+      <td>${c.o.short}${c.o.restic ? "" : " ⚠️"}</td><td class="n">${gb(Math.max(c.billed, 0))}</td>
+      <td class="n">${money(c.month)}</td><td class="n">${money(c.restore)}</td><td>${c.o.time.split(",")[0].split(" (")[0]}</td></tr>`;
+  }).join("");
+  document.querySelectorAll("#compare tr").forEach(tr => tr.onclick = () => { $("cls").value = tr.dataset.k; render(); });
+}
+
+$("cls").innerHTML = Object.entries(OPTIONS).map(([k, o]) => `<option value="${k}">${o.name}</option>`).join("");
+$("cls").value = "GLACIER_IR";
+["size", "churnOn", "churn", "cls", "ver"].forEach(id => { $(id).addEventListener("input", render); $(id).addEventListener("change", render); });
+render();
+</script>
+</body>
+</html>
