@@ -67,6 +67,17 @@ load_config() {
   export AWS_PROFILE="$AWS_PROFILE_NAME" AWS_DEFAULT_REGION="$AWS_REGION"
 }
 
+# Ask for the admin profile and check that it exists for THIS user (root uses /root/.aws)
+ask_admin_profile() {
+  local p
+  p=$(prompt "$1\n\nIt must be configured for $(whoami) (in ~/.aws). Existing profiles: $(aws configure list-profiles 2>/dev/null | tr '\n' ' ')" "admin") || return 1
+  if ! aws configure list-profiles 2>/dev/null | grep -qx "$p"; then
+    notice "The profile \"$p\" doesn't exist for $(whoami).\n\nCreate it in another terminal, as $(whoami):\n\n  aws configure --profile $p\n\nwith the access key of your admin IAM user (IAM -> Users -> your user -> Security credentials), then try this step again." > /dev/tty  # this runs inside $(...): draw on the terminal, not in the captured output
+    return 1
+  fi
+  echo "$p"
+}
+
 needs_root() {
   if [ "$(id -u)" -ne 0 ]; then
     notice "This step needs root. Open the assistant again with: sudo $0"
@@ -93,12 +104,58 @@ requirements() {
     notice "$(echo -e "$report")\nAll set."
     return
   fi
-  if ask "$(echo -e "$report")\nInstall what's missing with apt? (restic and awscli)"; then
+  if ask "$(echo -e "$report")\nInstall what's missing? (apt first; if the package isn't there, the official download)"; then
     needs_root || return
-    local packages=()
-    for p in "${missing[@]}"; do [ "$p" = aws ] && packages+=(awscli) || packages+=("$p"); done
-    run apt-get install -y "${packages[@]}"
+    run install_missing "${missing[@]}"
   fi
+}
+
+# Install each missing program: from apt if the package exists, otherwise from the official site
+install_missing() {
+  apt-get update -qq || true
+  local p
+  for p in "$@"; do
+    local pkg="$p"; [ "$p" = aws ] && pkg=awscli
+    echo "== $p"
+    if apt-get install -y "$pkg"; then continue; fi
+    echo "'$pkg' is not in apt. Downloading the official version..."
+    case "$p" in
+      restic) install_restic_official || return 1 ;;
+      aws)    install_aws_official || return 1 ;;
+    esac
+  done
+}
+
+# restic: official binary from GitHub (https://github.com/restic/restic/releases)
+install_restic_official() {
+  local arch ver
+  case "$(uname -m)" in
+    x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; armv7l) arch=arm ;;
+    *) echo "Unknown CPU $(uname -m): install restic by hand"; return 1 ;;
+  esac
+  apt-get install -y curl bzip2 > /dev/null
+  ver=$(curl -fsSL https://api.github.com/repos/restic/restic/releases/latest 2>/dev/null | grep -m1 '"tag_name"' | cut -d'"' -f4)
+  ver=${ver#v}
+  # If GitHub's API doesn't answer (rate limit, proxy...), use a version known to work with this project
+  [ -n "$ver" ] || ver=0.18.0
+  curl -fsSL "https://github.com/restic/restic/releases/download/v${ver}/restic_${ver}_linux_${arch}.bz2" \
+    | bunzip2 > /usr/local/bin/restic && chmod +x /usr/local/bin/restic && restic version
+}
+
+# AWS CLI v2: official installer (https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html)
+install_aws_official() {
+  local arch tmp
+  case "$(uname -m)" in
+    x86_64) arch=x86_64 ;; aarch64) arch=aarch64 ;;
+    *) echo "Unknown CPU $(uname -m): install the AWS CLI by hand"; return 1 ;;
+  esac
+  apt-get install -y curl unzip > /dev/null
+  tmp=$(mktemp -d)
+  curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-${arch}.zip" -o "$tmp/awscliv2.zip" \
+    && unzip -q "$tmp/awscliv2.zip" -d "$tmp" && "$tmp/aws/install" --update && aws --version
+  local code=$?
+  rm -rf "$tmp"
+  return $code
 }
 
 # ---------- 2. AWS credentials ----------
@@ -107,6 +164,32 @@ credentials() {
   local profile
   profile=$(prompt "AWS CLI profile name for the backup user:" "$(current_value AWS_PROFILE_NAME backup)") || return
   profile=${profile:-backup}
+
+  # CloudFormation doesn't create the access key: offer to create it with the admin profile
+  if ! ask "Do you already have an access key for the backup IAM user?\n\n(CloudFormation does NOT create it. Say No and I'll create it with your admin profile.)"; then
+    local user admin_profile keys
+    user=$(prompt "IAM user name (the UserName of the stack):" "backup") || return
+    admin_profile=$(ask_admin_profile "AWS CLI profile with admin permissions (to create the key):") || return
+    clear
+    echo "Creating an access key for $user..."
+    if ! keys=$(aws iam create-access-key --user-name "$user" --profile "$admin_profile" \
+                  --query 'AccessKey.[AccessKeyId,SecretAccessKey]' --output text); then
+      read -rp "Could not create the key (see the error above). Press Enter..." _
+      return
+    fi
+    # Save the key straight into the profile, without showing it on screen
+    aws configure set aws_access_key_id "$(echo "$keys" | cut -f1)" --profile "$profile"
+    aws configure set aws_secret_access_key "$(echo "$keys" | cut -f2)" --profile "$profile"
+    aws configure set region "$(current_value AWS_REGION eu-south-2)" --profile "$profile"
+    echo "Key saved in the \"$profile\" profile (~/.aws/credentials)."
+    echo
+    echo "Checking which user you are connected as (a new key can take a few seconds to work):"
+    sleep 10
+    aws sts get-caller-identity --profile "$profile"
+    read -rp "It should say \"user/$user\". Press Enter..." _
+    return
+  fi
+
   notice "Next you'll be asked for the Access Key ID and Secret Access Key of the backup IAM user (NOT your admin keys), and the region.\n\nThey are saved in ~/.aws/credentials, never in backup.conf."
   clear
   aws configure --profile "$profile"
@@ -122,10 +205,19 @@ configure() {
   local bucket region repo profile sns class paths daily weekly monthly pass_file
 
   if ask "Did you create the AWS side with the CloudFormation template?\n\nIf yes, I'll read the bucket and the SNS topic from its Outputs (this needs permission to read the stack: use your admin profile)."; then
-    local stack admin_profile
-    stack=$(prompt "CloudFormation stack name:" "backup") || return
-    admin_profile=$(prompt "AWS CLI profile allowed to read it:" "admin") || return
-    region=$(prompt "Stack region:" "eu-south-2") || return
+    local stack admin_profile stacks menu=()
+    admin_profile=$(ask_admin_profile "AWS CLI profile allowed to read the stack:") || return
+    region=$(prompt "Region where you created the stack (top-right corner of the console):" "eu-south-2") || return
+    # List the stacks in that region so you pick the name instead of typing it
+    stacks=$(aws cloudformation list-stacks --region "$region" --profile "$admin_profile" \
+      --stack-status-filter CREATE_COMPLETE UPDATE_COMPLETE --query 'StackSummaries[].StackName' --output text 2>&1) \
+      || { notice "Could not list the stacks:\n\n$stacks"; return; }
+    if [ -z "$stacks" ] || [ "$stacks" = "None" ]; then
+      notice "There are no finished stacks in $region.\n\nCheck the region, or wait until the stack shows CREATE_COMPLETE."
+      return
+    fi
+    for st in $stacks; do menu+=("$st" ""); done
+    stack=$(whiptail --title "$TITLE" --menu "Which stack did you create for the backup?" 0 0 0 "${menu[@]}" 3>&1 1>&2 2>&3) || return
     # Read one stack Output by its name
     read_output() {
       aws cloudformation describe-stacks --stack-name "$stack" --region "$region" --profile "$admin_profile" \

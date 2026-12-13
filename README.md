@@ -101,9 +101,20 @@ Pick one of the three ways:
 
 Recommended: create an AWS Budgets alert (for example $3/month) so you notice any unexpected cost.
 
+### Before you go to the server: have these ready
+
+| What | Where to get it |
+|---|---|
+| **Access key of the `backup` user** (Access Key ID + Secret). CloudFormation does **not** create it, on purpose | Console: IAM → Users → `backup` → Security credentials → Create access key → "Application running outside AWS". Or with your admin profile: `aws iam create-access-key --user-name backup`. Save both values in your password manager |
+| Stack name and region | The name you gave the stack, and the region in the top-right corner of the console when you created it. `setup.sh` lists the stacks of that region so you can pick yours |
+| Bucket name, region and SNS topic ARN | CloudFormation → your stack → **Outputs** tab (or the values you used in B/C) |
+| Email subscription confirmed | Click **Confirm subscription** in the email from AWS Notifications, or you won't get the OK / ERROR emails |
+
+`setup.sh` can also create the access key (step 2) and read the stack Outputs (step 3) for you. Both need an **admin AWS CLI profile for root** on that machine (`aws configure --profile admin`, run as root, with your admin user's key). If you don't want admin keys on the backup server, skip those options and type the values yourself.
+
 ### 2. Server: the easy way with `setup.sh`
 
-On the server, as root:
+On the server, as root (if you're not, open a root shell with `sudo -i` first):
 
 ```bash
 apt install whiptail git
@@ -117,7 +128,7 @@ cd /opt/backup-aws/scripts
 | Step | What it does |
 |---|---|
 | 1. Requirements | Checks `restic` and the AWS CLI, and installs them with `apt` if they're missing |
-| 2. AWS credentials | Runs `aws configure` for the `backup` user and checks who you are |
+| 2. AWS credentials | Creates the access key of the `backup` user with your admin profile (or asks for one you already have), saves it as an AWS CLI profile and checks who you are |
 | 3. Configure | Asks for bucket, region, email topic, storage class, folders and retention, and writes `backup.conf`. If you used CloudFormation, it can read the values from the stack |
 | 4. restic password | Creates a random password and shows it **once** so you save it |
 | 5. Create repository | `backup.sh --init` |

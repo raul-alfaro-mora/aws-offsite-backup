@@ -18,11 +18,12 @@ CloudFormation creates everything from a template file: the bucket, its rules, t
 4. Stack name: `backup`. Fill in:
    - **BucketName**: a unique name, for example `backup-` followed by your 12-digit account ID.
    - **AlertEmail**: the email that will receive the OK / ERROR messages.
-   - Leave the rest as it is → **Next** → **Next**.
+   - Leave the rest as it is → **Next**.
+   - **Configure stack options**: skip all the optional settings (tags, permissions, stack failure options…) → **Next**.
 5. At the bottom, tick **I acknowledge that AWS CloudFormation might create IAM resources with custom names** → **Submit**.
 6. Wait until the status is **CREATE_COMPLETE** (1–2 minutes). Open the **Outputs** tab: you'll need `ResticRepo`, `SnsTopicArn` and `Region` for `backup.conf` (or `setup.sh` reads them for you).
 7. Check your inbox and click **Confirm subscription** in the email from AWS Notifications.
-8. Create the access key for the server: go to step 4 of Option B ("Create the access key").
+8. **The stack does not create the access key** (on purpose: a key in the stack's Outputs could be read by anyone with access to CloudFormation). Create it yourself: go to step 4 of Option B ("Create the access key"), or let `setup.sh` create it for you in step 2 with your admin profile.
 
 To delete everything later: CloudFormation → the stack → **Delete**. The bucket is kept on purpose so you don't lose backups by accident; empty and delete it by hand if you really want to.
 
