@@ -1,4 +1,4 @@
-# small-business-backup-aws
+# aws-offsite-backup
 
 Encrypted, deduplicated offsite backups from a homelab or small office server to Amazon S3, for a few cents a month. Built with restic, a bash script and the AWS CLI. If something fails, you get an email.
 
