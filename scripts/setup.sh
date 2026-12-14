@@ -2,7 +2,7 @@
 # =============================================================
 # setup.sh: menu-driven assistant to install and use backup.sh
 #           without editing files by hand
-# Project:  small-business-backup-aws
+# Project:  aws-offsite-backup.git
 # Usage:    sudo ./setup.sh   (in the same folder as backup.sh)
 # =============================================================
 
@@ -13,7 +13,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CONFIG="${SCRIPT_DIR}/backup.conf"
 BACKUP="${SCRIPT_DIR}/backup.sh"
 CRON="/etc/cron.d/backup-aws"
-TITLE="small-business-backup-aws"
+TITLE="aws-offsite-backup.git"
 
 # backup.sh must be executable (downloads sometimes lose the x permission)
 [ -f "$BACKUP" ] && [ ! -x "$BACKUP" ] && chmod +x "$BACKUP" 2>/dev/null
