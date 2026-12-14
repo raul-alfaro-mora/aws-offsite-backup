@@ -2,7 +2,7 @@
 
 Encrypted, deduplicated offsite backups from a homelab or small office server to Amazon S3, for a few cents a month. Built with restic, a bash script and the AWS CLI. If something fails, you get an email.
 
-> **About the scripts:** I didn't write `backup.sh` and `setup.sh` myself. They were written with AI (Claude). I understand what every part of it does, and the architecture, the AWS setup, the tests and the decisions in this repo are mine.
+> **About the scripts:** I didn't write `backup.sh` and `setup.sh` myself. They were written with AI (Claude). I understand what every part of them does, and the architecture, the AWS setup, the tests and the decisions in this repo are mine.
 
 It's meant for anyone with basic AWS knowledge who has a home server or a small office server and wants a cheap offsite copy without building it from scratch.
 
@@ -131,7 +131,7 @@ cd /opt/backup-aws/scripts
 
 | Step | What it does |
 |---|---|
-| 1. Requirements | Checks `restic` and the AWS CLI, and installs them with `apt` if they're missing |
+| 1. Requirements | Checks `restic` and the AWS CLI, and installs them if they're missing (with `apt`, or the official download if your distro doesn't have them) |
 | 2. AWS credentials | Creates the access key of the `backup` user with your admin profile (or asks for one you already have), saves it as an AWS CLI profile and checks who you are |
 | 3. Configure | Asks for bucket, region, email topic, storage class, folders and retention, and writes `backup.conf`. If you used CloudFormation, it can read the values from the stack |
 | 4. restic password | Creates a random password and shows it **once** so you save it |
@@ -212,7 +212,7 @@ pct restore 999 /tmp/restore/mnt/backups/offsite/dump/vzdump-lxc-103-<date>.tar 
 | `pct restore` of the 4 containers | ~2 min |
 | Start them | ~6 s |
 | Check each app answers inside its container (Jellyfin, qBittorrent, my panel, Uptime Kuma) | HTTP 200/302 on all 4 |
-| **Total** | **~5 min** (11 min of real time, because I got the `rootfs` error below) |
+| **Total** | **~5 min** (11 min of real time, because I hit the `rootfs` error in [Lessons learned](#lessons-learned)) |
 
 What this drill does **not** cover: the host was still alive (restic, AWS keys and the restic password were already there), and with the network disconnected I could only check the apps from inside each container, not use them from a browser. A full "the server is gone" drill on a fresh Proxmox VM is on the roadmap. My media library (`/datos/media`) is not in this backup by choice, so Jellyfin would come back without the movies.
 
@@ -222,13 +222,12 @@ If the original configs are gone too, each dump carries its own: `tar -xOf <dump
 
 Try your own numbers in the [cost simulator](tools/cost-simulator.html).
 
-
 Prices for eu-south-2 (December 2026, see the [disclaimer](#disclaimer)). Glacier IR: $0.005/GB-month, $0.03/GB to read.
 
 | | My homelab | Small business (example) |
 |---|---|---|
 | Data on the server | ~10 GB | 500 GB |
-| First upload (compressed) | 5.4 GB | ~300 GB |
+| First upload (compressed) | 5.4 GB | ~300 GB (if it compresses like mine) |
 | Estimated cost | **~$0.20/month** | **~$5.50/month** |
 
 <!-- TODO: real cost from Cost Explorer after a few weeks -->

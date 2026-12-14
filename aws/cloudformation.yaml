@@ -1,6 +1,6 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Description: >
-  small-business-backup-aws: private versioned S3 bucket for restic, least-privilege IAM user,
+  aws-offsite-backup: private versioned S3 bucket for restic, least-privilege IAM user,
   SNS email alerts. (Create the AWS Budgets alert separately: it isn't available in every region's CloudFormation.)
 
 Parameters:

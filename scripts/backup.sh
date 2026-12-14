@@ -2,7 +2,7 @@
 # =============================================================
 # backup.sh: encrypted, deduplicated offsite backup to AWS S3
 #            (restic + email alert with SNS)
-# Project:   small-business-backup-aws
+# Project:   aws-offsite-backup
 # Usage:     ./backup.sh [--dry-run] [--init] [--help]
 # =============================================================
 

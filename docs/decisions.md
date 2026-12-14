@@ -80,6 +80,6 @@ With eu-south-2 prices (December 2026), my homelab costs around $0.20/month. A s
 **Alternatives considered:**
 - S3 Standard or Standard-IA: no 90-day minimum, but storage is 2.5–4.6 times more expensive. It costs more in total.
 - Removing versioning: almost no savings, because Glacier IR charges 90 days anyway for anything deleted earlier, and I would lose the protection against ransomware (decision 4).
-- Backblaze B2 ($6.95/TB, no minimums, free egress up to 3x the stored data): a bit more expensive to store, but much cheaper to restore. Wasabi charges a 1 TB minimum, too much for a homelab. A Hetzner Storage Box has a flat price. Because restic works with any S3-compatible storage, the README lists these as alternatives.
+- Backblaze B2 ($6.95/TB, no minimums, free egress up to 3x the stored data): a bit more expensive to store, but much cheaper to restore. Wasabi charges a 1 TB minimum, too much for a homelab. A Hetzner Storage Box has a flat price. Because restic works with any S3-compatible storage, they are real alternatives, and the cost simulator compares them.
 
 **Trade-offs:** A full restore from AWS is not free: $0.03/GB to read from Glacier IR, plus data transfer out after the first 100 GB per month. For 650 GB that is around $70 once. I accept it because the cloud copy is the last option (decision 1). The real cost depends on how much changes every day, so I check the "Added to the repository" line in the daily email and Cost Explorer after the first weeks.
