@@ -17,8 +17,6 @@ I had local backups of my Proxmox server on a USB disk next to the server. If th
 
 ## Architecture
 
-<!-- TODO: diagram (Excalidraw) -> docs/diagram.png -->
-
 ```
  Your server                                           AWS
 ┌──────────────────────────────┐                ┌─────────────────────────────────┐
@@ -63,6 +61,12 @@ The history in S3 is kept by restic, so the local `offsite` folder only needs th
 Why a second, uncompressed dump? A compressed file changes completely when 1 KB inside it changes, so restic can't deduplicate it. Uncompressed, restic only uploads the parts that changed. If you use Proxmox, see [Optional: Proxmox](#optional-proxmox).
 
 </details>
+
+### Where everything is
+
+What each part does, which file it lives in, and where to change it:
+
+![Map of the project: what each part does and where to change it](docs/backup.drawio.png)
 
 ## What you need
 
