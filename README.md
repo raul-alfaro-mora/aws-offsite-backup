@@ -20,6 +20,27 @@ I had local backups of my Proxmox server on a USB disk next to the server. If th
 <!-- TODO: diagram (Excalidraw) -> docs/diagram.png -->
 
 ```
+ Your server                                           AWS
+┌──────────────────────────────┐                ┌─────────────────────────────────┐
+│ folders to protect           │                │ S3 bucket                       │
+│        │                     │   encrypted,   │  - Glacier Instant Retrieval    │
+│        ▼                     │   only what    │  - versioning + 90-day cleanup  │
+│ backup.sh (cron, daily)  ────┼───changed─────►│  - IAM user: least privilege    │
+│   restic backup + forget     │                │                                 │
+│        │                     │                │ SNS topic ──► email: OK / ERROR │
+│        └─ aws sns publish ───┼───────────────►│                                 │
+└──────────────────────────────┘                └─────────────────────────────────┘
+```
+
+1. Every day, `cron` runs `backup.sh`.
+2. restic encrypts the folders on the server, splits them into pieces and uploads only the pieces that are new. Then it deletes old snapshots (7 daily, 4 weekly, 6 monthly by default).
+3. The backup user can only write to that bucket and send emails to that topic. Old versions stay in S3 for 90 days, even if someone steals the key and deletes everything.
+4. You get an email with the result.
+
+<details>
+<summary>Example: my Proxmox homelab</summary>
+
+```
 Proxmox server
  ├─ 03:00  vzdump (compressed)   → USB disk, 7 daily / 4 weekly / 3 monthly   (copy 2, local)
  ├─ 04:00  vzdump (uncompressed) → USB disk, only the latest one
@@ -37,9 +58,11 @@ What each folder on the USB disk holds:
 | `/mnt/backups/offsite/dump/` | The same backups **uncompressed** (`.tar`) | vzdump job at 04:00 | Only the latest | Yes |
 | `/mnt/backups/host/` | `tar` of the Proxmox host's config: `/etc` (network, `/etc/pve` with storage, backup jobs and container configs, cron), `/root`, `/usr/local/bin` and `/opt/backup-aws` | cron at 02:30 | Last 14 | Yes |
 
-The history in S3 is kept by restic (7 daily, 4 weekly, 6 monthly), so the local `offsite` folder only needs the latest copy.
+The history in S3 is kept by restic, so the local `offsite` folder only needs the latest copy.
 
-Why a second, uncompressed dump? A compressed file changes completely when 1 KB inside it changes, so restic can't deduplicate it. Uncompressed, restic only uploads the parts that changed.
+Why a second, uncompressed dump? A compressed file changes completely when 1 KB inside it changes, so restic can't deduplicate it. Uncompressed, restic only uploads the parts that changed. If you use Proxmox, see [Optional: Proxmox](#optional-proxmox).
+
+</details>
 
 ## What you need
 
@@ -53,9 +76,10 @@ Why a second, uncompressed dump? A compressed file changes completely when 1 KB 
 
 ### 1. AWS: bucket, IAM user and email alerts
 
-Pick one of the three ways:
+One CloudFormation template creates everything: [`aws/cloudformation.yaml`](aws/cloudformation.yaml).
 
-- **A. CloudFormation (recommended).** One template creates everything. In the console: CloudFormation → Create stack → upload [`aws/cloudformation.yaml`](aws/cloudformation.yaml). Or with the CLI and an **admin** profile:
+- **In the console:** CloudFormation → Create stack → upload the template. Step by step, for people new to AWS: [docs/aws-console-guide.md](docs/aws-console-guide.md).
+- **With the CLI** and an **admin** profile:
 
   ```bash
   aws cloudformation deploy --stack-name backup --template-file aws/cloudformation.yaml \
@@ -63,41 +87,17 @@ Pick one of the three ways:
     --parameter-overrides BucketName=my-backup-bucket-123456789012 AlertEmail=you@example.com
   aws iam create-access-key --user-name backup     # save the two keys in your password manager
   ```
-- **B. Clicking in the console.** Step by step for people new to AWS: [docs/aws-console-guide.md](docs/aws-console-guide.md).
-- **C. AWS CLI commands**, if you want to see every piece:
 
-  <details>
-  <summary>Show the commands</summary>
+<details>
+<summary>Prefer to build it your own way (console, Terraform…)? This is what you need</summary>
 
-  ```bash
-  BUCKET=my-backup-bucket-123456789012      # must be globally unique
-  REGION=eu-south-2
-  EMAIL=you@example.com
-  export AWS_PROFILE=admin
+- **S3 bucket**: private (block all public access), **versioning on**, encryption on.
+- **Lifecycle rule** on the bucket: delete noncurrent versions after 90 days, abort incomplete multipart uploads after 7 days, remove expired delete markers. Ready to use: [`aws/lifecycle.json`](aws/lifecycle.json).
+- **SNS topic** with an **email subscription** (confirm it from your inbox).
+- **IAM user** for the server, with only this policy: [`aws/iam-policy-backup.json`](aws/iam-policy-backup.json) (replace `BUCKET_NAME` and `SNS_TOPIC_ARN`). No console access, no other permissions.
+- **Access key** for that user.
 
-  # Bucket: private, versioned, old versions deleted after 90 days
-  aws s3api create-bucket --bucket "$BUCKET" --region "$REGION" \
-    --create-bucket-configuration LocationConstraint="$REGION"
-  aws s3api put-public-access-block --bucket "$BUCKET" --public-access-block-configuration \
-    BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
-  aws s3api put-bucket-versioning --bucket "$BUCKET" --versioning-configuration Status=Enabled
-  aws s3api put-bucket-lifecycle-configuration --bucket "$BUCKET" \
-    --lifecycle-configuration file://aws/lifecycle.json
-
-  # Email alerts (confirm the subscription in your inbox)
-  TOPIC_ARN=$(aws sns create-topic --name backup --region "$REGION" --query TopicArn --output text)
-  aws sns subscribe --topic-arn "$TOPIC_ARN" --protocol email --notification-endpoint "$EMAIL" --region "$REGION"
-
-  # IAM user with least privilege (no permissions on old versions)
-  sed -e "s|BUCKET_NAME|$BUCKET|g" -e "s|SNS_TOPIC_ARN|$TOPIC_ARN|g" \
-    aws/iam-policy-backup.json > /tmp/policy.json
-  aws iam create-user --user-name backup
-  aws iam put-user-policy --user-name backup --policy-name backup-s3-sns \
-    --policy-document file:///tmp/policy.json
-  aws iam create-access-key --user-name backup     # save the two keys, you need them on the server
-  echo "Topic ARN: $TOPIC_ARN"
-  ```
-  </details>
+</details>
 
 Recommended: create an AWS Budgets alert (for example $3/month) so you notice any unexpected cost.
 
@@ -107,7 +107,7 @@ Recommended: create an AWS Budgets alert (for example $3/month) so you notice an
 |---|---|
 | **Access key of the `backup` user** (Access Key ID + Secret). CloudFormation does **not** create it, on purpose | Console: IAM → Users → `backup` → Security credentials → Create access key → "Application running outside AWS". Or with your admin profile: `aws iam create-access-key --user-name backup`. Save both values in your password manager |
 | Stack name and region | The name you gave the stack, and the region in the top-right corner of the console when you created it. `setup.sh` lists the stacks of that region so you can pick yours |
-| Bucket name, region and SNS topic ARN | CloudFormation → your stack → **Outputs** tab (or the values you used in B/C) |
+| Bucket name, region and SNS topic ARN | CloudFormation → your stack → **Outputs** tab (or your own values, if you built it yourself) |
 | Email subscription confirmed | Click **Confirm subscription** in the email from AWS Notifications, or you won't get the OK / ERROR emails |
 
 `setup.sh` can also create the access key (step 2) and read the stack Outputs (step 3) for you. Both need an **admin AWS CLI profile for root** on that machine (`aws configure --profile admin`, run as root, with your admin user's key). If you don't want admin keys on the backup server, skip those options and type the values yourself.
