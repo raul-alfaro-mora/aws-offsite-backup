@@ -122,7 +122,7 @@ On the server, as root (if you're not, open a root shell with `sudo -i` first):
 
 ```bash
 apt install whiptail git
-git clone https://github.com/Trox-gm/small-business-backup-aws.git /opt/backup-aws
+git clone https://github.com/raul-alfaro-mora/aws-offsite-backup.git /opt/backup-aws
 cd /opt/backup-aws/scripts
 ./setup.sh
 ```
